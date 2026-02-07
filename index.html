@@ -1,0 +1,290 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>生日快乐</title>
+    <style>
+        body { margin: 0; overflow: hidden; background: #020202; touch-action: none; }
+        canvas { display: block; }
+        
+        /* 祝福文字容器 */
+        #text-container {
+            position: absolute;
+            top: 45%; left: 50%;
+            transform: translate(-50%, -50%);
+            text-align: center;
+            z-index: 100;
+            pointer-events: none;
+            width: 100%;
+        }
+        
+        /* 主标题：大气、辉煌 */
+        .main-text {
+            color: #fff;
+            font-family: "Didot", "Times New Roman", "楷体", serif; /* 衬线体更显优雅 */
+            font-size: 2.5rem;
+            letter-spacing: 5px;
+            font-weight: 300;
+            text-shadow: 0 0 10px rgba(255,255,255,0.8), 0 0 20px rgba(255,192,203,0.5);
+            opacity: 0;
+            transition: opacity 2.5s ease-out, transform 2.5s ease-out;
+            transform: translateY(20px);
+        }
+        
+        /* 副标题：温柔 */
+        .sub-text {
+            color: #ffcccc;
+            font-family: "Microsoft YaHei", sans-serif;
+            font-size: 1rem;
+            margin-top: 20px;
+            letter-spacing: 2px;
+            opacity: 0;
+            transition: opacity 3s ease-out 1s, transform 3s ease-out 1s; /* 延迟1秒 */
+            transform: translateY(20px);
+        }
+        
+        /* 激活状态 */
+        .visible {
+            opacity: 1 !important;
+            transform: translateY(0) !important;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="text-container">
+        <div id="mainText" class="main-text">Happy Birthday</div>
+        <div id="subText" class="sub-text">愿这一岁的你，明媚如初</div>
+    </div>
+    
+    <canvas id="canvas"></canvas>
+
+    <script>
+        const canvas = document.getElementById('canvas');
+        const ctx = canvas.getContext('2d');
+        let width, height;
+
+        function resize() {
+            width = canvas.width = window.innerWidth;
+            height = canvas.height = window.innerHeight;
+        }
+        window.addEventListener('resize', resize);
+        resize();
+
+        // --- 物理参数配置 (调优的核心) ---
+        const CONFIG = {
+            fireworkTime: 60,      // 发射间隔 (帧数)，越大越慢
+            particleCount: 150,    // 爆炸粒子数量，越多越盛大
+            drag: 0.93,            // 空气阻力：1是无阻力，0.9是果冻。0.93可以让粒子炸开后迅速悬停
+            gravity: 0.08,         // 重力：越小下落越慢，营造飘逸感
+            colors: [              // 配色表：金、粉、蓝、紫
+                [255, 220, 100], 
+                [255, 100, 150], 
+                [100, 200, 255], 
+                [200, 100, 255]
+            ]
+        };
+
+        let fireworks = [];
+        let particles = [];
+        let timer = 0;
+
+        // 随机数工具
+        function random(min, max) { return Math.random() * (max - min) + min; }
+
+        // --- 烟花弹 (上升阶段) ---
+        class Firework {
+            constructor(sx, sy, tx, ty) {
+                this.x = sx; this.y = sy;
+                this.tx = tx; this.ty = ty;
+                
+                // 计算角度
+                const angle = Math.atan2(ty - sy, tx - sx);
+                this.speed = 8; // 初始速度（不用太快，因为有加速度控制）
+                this.angle = angle;
+                
+                // 这是一个从快到慢的比例，模拟重力
+                this.friction = 0.97; 
+                
+                // 颜色随机
+                this.rgb = CONFIG.colors[Math.floor(random(0, CONFIG.colors.length))];
+                this.brightness = random(50, 70);
+                
+                // 判定是否到达目标
+                this.distanceToTarget = this.calculateDistance(sx, sy, tx, ty);
+                this.traveled = 0;
+                
+                // 轨迹坐标，用于画尾巴
+                this.coordinates = [];
+                this.coordinateCount = 4;
+                while(this.coordinateCount--) {
+                    this.coordinates.push([this.x, this.y]);
+                }
+            }
+
+            calculateDistance(p1x, p1y, p2x, p2y) {
+                return Math.sqrt(Math.pow(p1x - p2x, 2) + Math.pow(p1y - p2y, 2));
+            }
+
+            update(index) {
+                // 记录尾巴
+                this.coordinates.pop();
+                this.coordinates.unshift([this.x, this.y]);
+
+                // 物理计算：速度逐渐变慢 (Friction)
+                this.speed *= this.friction;
+                
+                const vx = Math.cos(this.angle) * this.speed;
+                const vy = Math.sin(this.angle) * this.speed;
+                
+                this.x += vx;
+                this.y += vy;
+                
+                // 计算已飞行距离
+                this.traveled = this.calculateDistance(this.coordinates[0][0], this.coordinates[0][1], this.x, this.y); // 这一帧移动的距离
+                
+                // 简单判定：速度极慢时爆炸，或者接近目标点
+                // 这里用速度判定更符合物理直觉：动力耗尽时爆炸
+                if(this.speed < 1.5) {
+                    createParticles(this.x, this.y, this.rgb);
+                    fireworks.splice(index, 1);
+                }
+            }
+
+            draw() {
+                ctx.beginPath();
+                ctx.moveTo(this.coordinates[this.coordinates.length - 1][0], this.coordinates[this.coordinates.length - 1][1]);
+                ctx.lineTo(this.x, this.y);
+                // 烟花上升的尾迹颜色，淡一点
+                ctx.strokeStyle = `rgba(${this.rgb[0]}, ${this.rgb[1]}, ${this.rgb[2]}, 0.6)`;
+                ctx.lineWidth = 1; 
+                ctx.stroke();
+            }
+        }
+
+        // --- 爆炸粒子 (绽放阶段) ---
+        class Particle {
+            constructor(x, y, rgb) {
+                this.x = x; this.y = y;
+                this.rgb = rgb;
+                
+                // 关键：绽放的角度必须均匀分布，才像球体
+                const angle = random(0, Math.PI * 2);
+                // 关键：速度差异要大，以此形成层次感（有的飞得远，有的飞得近）
+                const speed = random(1, 10); 
+                
+                this.vx = Math.cos(angle) * speed;
+                this.vy = Math.sin(angle) * speed;
+                
+                this.friction = CONFIG.drag; // 空气阻力
+                this.gravity = CONFIG.gravity; // 重力
+                
+                this.alpha = 1;
+                // 消失速度不一样，有的闪烁久一点
+                this.decay = random(0.005, 0.015); 
+            }
+
+            update(index) {
+                // 空气阻力让它慢下来
+                this.vx *= this.friction;
+                this.vy *= this.friction;
+                
+                // 重力让它慢慢下落
+                this.vy += this.gravity;
+                
+                this.x += this.vx;
+                this.y += this.vy;
+                
+                this.alpha -= this.decay;
+                
+                if(this.alpha <= 0) {
+                    particles.splice(index, 1);
+                }
+            }
+
+            draw() {
+                // 这里画点，而不是画线，营造“星火”感
+                ctx.fillStyle = `rgba(${this.rgb[0]}, ${this.rgb[1]}, ${this.rgb[2]}, ${this.alpha})`;
+                ctx.beginPath();
+                // 粒子大小设为 1.5，细腻一点
+                ctx.arc(this.x, this.y, 1.5, 0, Math.PI * 2); 
+                ctx.fill();
+            }
+        }
+
+        function createParticles(x, y, rgb) {
+            let count = CONFIG.particleCount;
+            while(count--) {
+                particles.push(new Particle(x, y, rgb));
+            }
+        }
+
+        // --- 动画循环 ---
+        function loop() {
+            requestAnimationFrame(loop);
+            
+            // 使用 source-over 和半透明黑色蒙版，制造长尾迹效果
+            // 透明度越低 (0.1)，尾迹越长
+            ctx.globalCompositeOperation = 'source-over';
+            ctx.fillStyle = 'rgba(0, 0, 0, 0.15)'; 
+            ctx.fillRect(0, 0, width, height);
+            
+            // 混合模式：颜色叠加，让重叠的粒子发光
+            ctx.globalCompositeOperation = 'lighter';
+
+            // 绘制烟花弹
+            let i = fireworks.length;
+            while(i--) {
+                fireworks[i].draw();
+                fireworks[i].update(i);
+            }
+
+            // 绘制爆炸粒子
+            let j = particles.length;
+            while(j--) {
+                particles[j].draw();
+                particles[j].update(j);
+            }
+
+            // 自动控制节奏
+            if(timer >= CONFIG.fireworkTime) {
+                // 随机目标点，偏上方，不要太靠边
+                const targetX = random(width * 0.2, width * 0.8);
+                const targetY = random(height * 0.1, height * 0.4); 
+                
+                // 发射点在底部中间附近，稍微错开一点
+                const startX = width / 2 + random(-50, 50);
+                
+                fireworks.push(new Firework(startX, height, targetX, targetY));
+                
+                // 下一次发射的时间间隔随机一点，更有呼吸感
+                timer = random(0, 20); 
+            } else {
+                timer++;
+            }
+        }
+        
+        // --- 交互：点击放烟花 ---
+        canvas.addEventListener('mousedown', (e) => {
+             const rgb = CONFIG.colors[Math.floor(random(0, CONFIG.colors.length))];
+             // 点击直接生成火球，不需要发射过程，互动感更强
+             createParticles(e.clientX, e.clientY, rgb);
+        });
+        
+        canvas.addEventListener('touchstart', (e) => {
+            e.preventDefault();
+            const rgb = CONFIG.colors[Math.floor(random(0, CONFIG.colors.length))];
+            createParticles(e.touches[0].clientX, e.touches[0].clientY, rgb);
+        });
+
+        // --- 字幕控制：2.5秒后显示 ---
+        setTimeout(() => {
+            document.getElementById('mainText').classList.add('visible');
+            document.getElementById('subText').classList.add('visible');
+        }, 2500);
+
+        loop();
+    </script>
+</body>
+</html>
